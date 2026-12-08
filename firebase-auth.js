@@ -183,6 +183,7 @@ function _applyToLocalStorage(data) {
 // ── Observer de estado de auth ────────────
 _fbAuth.onAuthStateChanged(async (user) => {
   _fbUser = user;
+  window.dispatchEvent(new Event('baro-auth-change'));
 
   if (user) {
     // Cargar datos del usuario y sincronizar localStorage
