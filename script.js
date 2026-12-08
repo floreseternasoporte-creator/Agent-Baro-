@@ -2261,15 +2261,139 @@ function regen(btn) {
   doQuick(text);
 }
 
+/* Tarjeta por respuesta. Solo refleja señales del turno actual. */
+const turnCards = new WeakMap();
+function mountTurnCard(message) {
+  const card = message.querySelector('.turn-progress');
+  if (!card) return;
+  const state = {card, steps:[], checked:null, changed:null, replying:false, terminal:null};
+  turnCards.set(message,state);
+  paintTurnCard(state);
+}
+
+function turnStepKind(status) {
+  const key = typeof status === 'string' ? status.toLowerCase() : '';
+  if (['done','completed','success'].includes(key)) return 'done';
+  if (['running','in_progress','active'].includes(key)) return 'running';
+  if (['failed','error'].includes(key)) return 'failed';
+  if (['cancelled','stopped','skipped'].includes(key)) return 'stopped';
+  return 'pending';
+}
+
+function updateTurnCard(message, eventName, data) {
+  const state = turnCards.get(message);
+  if (!state) return;
+  if (eventName === 'plan') {
+    state.steps = Array.isArray(data?.steps) ? data.steps.slice(0, 16).map((step) => ({
+      id: typeof step?.id === 'string' ? step.id : '',
+      name: step?.id === 'actuar' ? 'Trabajar en la respuesta' : typeof step?.label === 'string' ? step.label.trim().slice(0, 160) : '',
+      kind: turnStepKind(step?.status),
+    })).filter(step => step.name) : [];
+  } else if (eventName === 'verify') {
+    if (typeof data?.ok !== 'boolean') return;
+    state.checked = data.ok;
+  } else if (eventName === 'reply') {
+    if (state.replying) return;
+    state.replying = true;
+  } else if (eventName === 'done') {
+    if (typeof data?.verify?.ok === 'boolean') state.checked = data.verify.ok;
+    if (Array.isArray(data?.autoAppliedPaths)) state.changed = new Set(data.autoAppliedPaths).size;
+  } else if (eventName === 'terminal') {
+    const status = data?.status;
+    if (status === 'done' || status === 'completed') state.terminal = 'done';
+    else if (status === 'failed') state.terminal = 'failed';
+    else if (status === 'cancelled' || status === 'canceled') state.terminal = 'stopped';
+    else return;
+  } else {
+    return;
+  }
+  paintTurnCard(state);
+}
+
+function paintTurnCard(state) {
+  const {card, checked, changed, terminal, replying} = state;
+  const steps = state.steps.map(step => {
+    if (step.id !== 'verificar') return step;
+    // El plan puede cerrar sus pasos aunque el repositorio no tenga pruebas.
+    // Solo un evento verify confirma que se superaron o fallaron.
+    const kind = checked === true ? 'done' : checked === false ? 'failed'
+      : terminal ? 'unverified' : step.kind === 'done' ? 'pending' : step.kind;
+    return {...step,kind};
+  });
+  const running = steps.find(step => step.kind === 'running');
+  const left = steps.filter(step => step.kind === 'pending' || step.kind === 'running').length;
+  const failedStep = steps.some(step => step.kind === 'failed');
+  const title = terminal === 'done'
+    ? (checked === false || failedStep ? 'Terminado con fallos' : left ? 'Respuesta lista · quedan pasos' : 'Respuesta lista')
+    : terminal === 'failed' ? 'No se completó'
+    : terminal === 'stopped' ? 'Respuesta detenida'
+    : terminal === 'unconfirmed' ? 'Se cortó la conexión'
+    : running?.name || (replying ? 'Escribiendo respuesta…' : 'Preparando respuesta…');
+  card.dataset.state = terminal === 'done' && (checked === false || failedStep || left) ? 'attention' : terminal || 'working';
+  const caption = card.querySelector('.turn-progress-caption');
+  if (caption.textContent !== title) caption.textContent = title;
+  const list = card.querySelector('.turn-progress-steps');
+  const labels = {done:'Hecho',running:'En curso',failed:'Falló',stopped:'Omitido',pending:'Pendiente',unverified:'Sin comprobar'};
+  const rows = steps.map(step => {
+    const li = document.createElement('li');
+    const name = document.createElement('span');
+    const tag = document.createElement('small');
+    name.textContent = step.name;
+    const kind = terminal && step.kind === 'running' ? 'pending' : step.kind;
+    tag.dataset.kind = kind;
+    tag.textContent = labels[kind];
+    li.append(name,tag);
+    return li;
+  });
+  list.replaceChildren(...rows);
+  list.hidden = !rows.length;
+  const checks = card.querySelector('.turn-progress-checks');
+  checks.hidden = checked === null && !terminal;
+  checks.textContent = checked === true ? 'Pruebas superadas.' : checked === false ? 'Las pruebas registraron fallos.' : terminal ? 'No se registraron pruebas en este turno.' : '';
+  const changes = card.querySelector('.turn-progress-changes');
+  changes.hidden = changed === null || changed === 0;
+  changes.textContent = changed === 1 ? 'Se aplicó un cambio.' : changed > 1 ? 'Cambios aplicados: ' + changed + '.' : '';
+}
+
+function finishTurnCard(message, error) {
+  const state = turnCards.get(message);
+  if (!state) return;
+  if (error) state.terminal = error.name === 'AbortError' ? 'stopped' : 'failed';
+  else if (!state.terminal) state.terminal = 'unconfirmed';
+  paintTurnCard(state);
+  state.card.open = false;
+  return {kind:state.card.dataset.state,title:state.card.querySelector('.turn-progress-caption').textContent};
+}
+
+function toggleTurnDetails(force) {
+  const screen = document.getElementById('screen-chat');
+  const toggle = document.getElementById('chat-details-toggle');
+  if (!screen || !toggle) return;
+  const open = typeof force === 'boolean' ? force : !screen.classList.contains('turn-details-open');
+  screen.classList.toggle('turn-details-open',open);
+  toggle.setAttribute('aria-expanded',String(open));
+  toggle.textContent = open ? 'Ocultar detalles de actividad' : 'Detalles de actividad';
+}
+
 function mkStream() {
+  toggleTurnDetails(false);
   const msgs = document.getElementById('msgs');
   document.getElementById('empty').classList.add('gone');
   const div = document.createElement('div');
   div.className = 'msg ai gen';
   div.innerHTML = `
-    <div class="gen-status"><svg class="logo-svg" viewBox="0 0 48 48" width="26" height="26" aria-hidden="true" focusable="false"><use href="#baro-mark"/></svg><span>Generando…</span></div>
+    <details class="turn-progress">
+      <summary><span class="turn-progress-dot" aria-hidden="true"></span><span class="turn-progress-caption" role="status" aria-live="polite">Preparando respuesta…</span><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="m4 6 4 4 4-4 1.4 1.4L8 12.8 2.6 7.4 4 6Z"/></svg></summary>
+      <div class="turn-progress-body">
+        <p class="turn-progress-label">Actividad de esta respuesta</p>
+        <ol class="turn-progress-steps" hidden></ol>
+        <p class="turn-progress-checks" hidden></p>
+        <p class="turn-progress-changes" hidden></p>
+      </div>
+    </details>
     <div class="mbubble"><div class="mbody"></div></div>
   `;
+  mountTurnCard(div);
   msgs.appendChild(div);
   if (isNearBottom()) scrollChatToBottom(false);
   return div;
@@ -2293,7 +2417,6 @@ function finalStream(div, text) {
   // Fin del turno: se retira el estado "Generando…" y la burbuja
   // queda con el aspecto normal de mensaje de Baro.
   div.classList.remove('gen');
-  div.querySelector('.gen-status')?.remove();
   const body = div.querySelector('.mbody');
   if (!body) return;
   body.innerHTML = md(stripProtocolLines(text));
@@ -2317,7 +2440,7 @@ function finalStream(div, text) {
 // guardados primero, luego en vivo). El protocolo de eventos es
 // el mismo de siempre (plan/verify/log/computer/delta/done/error).
 // ═══════════════════════════════════════════
-async function callAI(msg, onStream) {
+async function callAI(msg, onStream, onActivity) {
   await ensureSession();
 
   S.abortController = new AbortController();
@@ -2368,7 +2491,7 @@ async function callAI(msg, onStream) {
   const { jobId } = await resp.json();
   if (!jobId) throw new Error('El servidor no devolvió el trabajo.');
   S.currentJobId = jobId;
-  return attachToJob(jobId, onStream, msg);
+  return attachToJob(jobId, onStream, msg, onActivity);
 }
 
 // Pide la cancelación del trabajo en el servidor (el turno se
@@ -2385,7 +2508,7 @@ async function cancelJob(jobId) {
 // Cerrar esta conexión NO cancela el trabajo (sigue en el
 // servidor); al volver, attachToJob reconstruye el texto desde
 // los deltas guardados. Devuelve el texto final del turno.
-async function attachToJob(jobId, onStream, msg) {
+async function attachToJob(jobId, onStream, msg, onActivity) {
   const resp = await authorizedApiFetch(`${API}/jobs/${jobId}/events`, {
     signal: S.abortController?.signal,
   });
@@ -2405,9 +2528,11 @@ async function attachToJob(jobId, onStream, msg) {
     if (eventName === 'plan') {
       // Plan del turno (Codex-style): pasos con estado en vivo.
       renderPlan(payload);
+      onActivity?.('plan', payload);
     } else if (eventName === 'verify') {
       // Resultado de la verificación con tests del turno.
       renderVerify(payload);
+      onActivity?.('verify', payload);
     } else if (eventName === 'log') {
       // Actividad real del servidor (leyendo archivos reales,
       // ejecutando, etc.) reflejada en el panel de actividad.
@@ -2423,12 +2548,14 @@ async function attachToJob(jobId, onStream, msg) {
       if (payload.delta !== undefined) S.streamAcc += payload.delta;
       else if (payload.text !== undefined) S.streamAcc = payload.text;
       finalText = S.streamAcc;
+      if (S.streamAcc) onActivity?.('reply');
       if (onStream) onStream(S.streamAcc);
     } else if (eventName === 'error') {
       throw new Error(payload.error);
     } else if (eventName === 'done') {
       finalText = payload.text ?? finalText;
       if (payload.verify) renderVerify(payload.verify);
+      onActivity?.('done', payload);
       if (payload.threadId) {
         // El turno creó (o usó) una conversación: adoptarla para
         // que el siguiente mensaje siga en el mismo hilo.
@@ -2444,6 +2571,7 @@ async function attachToJob(jobId, onStream, msg) {
     } else if (eventName === '__status__') {
       // Estado final del trabajo: aquí termina el stream.
       outcome = payload;
+      onActivity?.('terminal', payload);
     }
   };
 
@@ -2557,7 +2685,8 @@ async function send() {
   S.streamAcc = '';
   const streamEl = mkStream();
 
-  await runTurnWithStream(streamEl, callAI(msg, (text) => { patchStream(streamEl, text); }));
+  await runTurnWithStream(streamEl, callAI(msg, (text) => { patchStream(streamEl, text); },
+    (event, data) => updateTurnCard(streamEl, event, data)));
 
   S.busy = false;
   S.abortController = null;
@@ -2574,12 +2703,14 @@ async function runTurnWithStream(streamEl, turnPromise) {
   let result = '';
   try {
     result = await turnPromise;
+    const progress = finishTurnCard(streamEl);
     finalStream(streamEl, result);
-    updateLastLog('ok', 'Completado');
-    finishActivity('Completado — actividad del turno');
+    updateLastLog(progress?.kind === 'done' ? 'ok' : 'info', progress?.title || 'Actividad del turno');
+    finishActivity(progress?.title || 'Actividad del turno');
     cvSetLive(false);
     detectEditsAndShowPushBanner(result);
   } catch (e) {
+    finishTurnCard(streamEl, e);
     if (e.name === 'AbortError') {
       finalStream(streamEl, result || '_Generacion detenida._');
     } else {
@@ -2653,7 +2784,8 @@ async function resumeJob(jobId) {
   showScreen('chat');
   S.streamAcc = '';
   const streamEl = mkStream();
-  await runTurnWithStream(streamEl, attachToJob(jobId, (text) => { patchStream(streamEl, text); }, job.message));
+  await runTurnWithStream(streamEl, attachToJob(jobId, (text) => { patchStream(streamEl, text); }, job.message,
+    (event, data) => updateTurnCard(streamEl, event, data)));
   S.busy = false;
   S.abortController = null;
   S.currentJobId = null;
