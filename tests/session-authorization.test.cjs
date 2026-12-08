@@ -208,3 +208,32 @@ test('el UID del token crea la sesión y usuario B no puede leer ni alterar dato
     fs.rmSync(authenticatedMemoryFile, { force: true });
   }
 });
+
+test('Ajustes permite gestionar la memoria de la cuenta sin sesión de chat', async (t) => {
+  const uidA = 'prefs-a-' + crypto.randomUUID();
+  const uidB = 'prefs-b-' + crypto.randomUUID();
+  const base = await startTestServer(t, uidA, uidB);
+  const endpoint = '/api/agent/memory/preferences';
+  t.after(() => {
+    for (const uid of [uidA, uidB]) {
+      const hash = crypto.createHash('sha256').update(uid).digest('hex');
+      fs.rmSync(path.join(__dirname, '..', 'data', 'memories', 'firebase-users', hash + '.json'), { force: true });
+    }
+  });
+  const call = (token, method, body) => apiRequest(base, endpoint, { token, method, body });
+  assert.equal((await call(undefined, 'GET')).status, 401);
+  const original = 'Prefiero respuestas breves.';
+  const next = 'Prefiero ejemplos cortos.';
+  const added = await call(USER_A_TOKEN, 'POST', { text: ' ' + original + ' ' });
+  assert.equal(added.status, 200);
+  assert.equal(added.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await added.json(), { memory: [original] });
+  assert.deepEqual(await (await call(USER_B_TOKEN, 'GET')).json(), { memory: [] });
+  assert.equal((await call(USER_B_TOKEN, 'DELETE', { previous: original, uid: uidA })).status, 409);
+  assert.equal((await call(USER_A_TOKEN, 'PATCH', { previous: original, text: ' ' })).status, 400);
+  const edited = await call(USER_A_TOKEN, 'PATCH', { previous: original, text: next });
+  assert.deepEqual(await edited.json(), { memory: [next] });
+  assert.equal((await call(USER_A_TOKEN, 'DELETE', { previous: original })).status, 409);
+  assert.deepEqual(await (await call(USER_A_TOKEN, 'GET')).json(), { memory: [next] });
+  assert.deepEqual(await (await call(USER_A_TOKEN, 'DELETE', { previous: next })).json(), { memory: [] });
+});

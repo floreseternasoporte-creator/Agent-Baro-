@@ -59,42 +59,18 @@ class Session {
     // cliente ("Recuerda:"); es el cuaderno de trabajo de ESTA tarea.
     this.notes = [];
     this.checkpoints = [];      // checkpoints git estilo Codex (stash): [{id, label, ref, ts}] — tope 10
-    this.memory = memoryStore.loadAuthenticatedMemory(ownerUid);
   }
 
-  memoryFile() {
-    return path.join(this.dir, 'memory.json');
-  }
-
-  loadMemory() {
-    try {
-      const raw = fs.readFileSync(this.memoryFile(), 'utf8');
-      const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) ? parsed.filter((m) => typeof m === 'string') : [];
-    } catch {
-      return [];
-    }
-  }
-
-  saveMemory() {
-    try {
-      fs.mkdirSync(this.dir, { recursive: true });
-      fs.writeFileSync(this.memoryFile(), JSON.stringify(this.memory, null, 2));
-    } catch (e) {
-      console.error('[devagent] no se pudo guardar memory.json:', e.message);
-    }
+  get memory() {
+    return memoryStore.loadAuthenticatedMemory(this.ownerUid);
   }
 
   addMemory(text) {
-    const { saved, memory } = memoryStore.addAuthenticatedMemory(this.ownerUid, text);
-    this.memory = memory;
-    return saved;
+    return memoryStore.addAuthenticatedMemory(this.ownerUid, text).saved;
   }
 
   forgetMemory(index) {
-    const { ok, memory } = memoryStore.forgetAuthenticatedMemory(this.ownerUid, Number(index));
-    this.memory = memory;
-    return ok;
+    return memoryStore.forgetAuthenticatedMemory(this.ownerUid, Number(index)).ok;
   }
 
   touch() {
