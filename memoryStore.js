@@ -137,6 +137,40 @@ function forgetAuthenticatedMemory(uid, index) {
   return { ok: true, memory: items };
 }
 
+// Ajustes opera sobre el texto que la persona vio, no un índice que
+// puede apuntar a otro elemento tras un cambio desde otro dispositivo.
+function updateAccountMemory(uid, action, previous, text) {
+  if (typeof uid !== 'string' || !uid || uid.length > MAX_FIREBASE_UID_LENGTH) {
+    return { status: 'invalid' };
+  }
+  let items;
+  try {
+    items = JSON.parse(fs.readFileSync(authenticatedMemoryFile(uid), 'utf8'));
+    if (!Array.isArray(items) || !items.every((item) => typeof item === 'string')) {
+      return { status: 'unavailable' };
+    }
+  } catch (error) {
+    if (error.code !== 'ENOENT') return { status: 'unavailable' };
+    items = [];
+  }
+  if (action === 'add') {
+    if (items.includes(text)) return { status: 'conflict' };
+    if (items.length >= MAX_MEMORY_ITEMS) return { status: 'full' };
+    items.push(text);
+  } else {
+    const index = items.indexOf(previous);
+    if (index < 0) return { status: 'conflict' };
+    if (action === 'delete') items.splice(index, 1);
+    else if (action === 'edit') {
+      if (text !== previous && items.includes(text)) return { status: 'conflict' };
+      items[index] = text;
+    } else return { status: 'invalid' };
+  }
+  return writeMemoryFile(authenticatedMemoryFile(uid), items)
+    ? { status: 'saved', memory: items }
+    : { status: 'unavailable' };
+}
+
 // API legacy conservada para no mover, borrar ni reasignar sus archivos.
 function addMemory(clientId, text) {
   const clean = String(text || '').trim();
@@ -166,4 +200,5 @@ module.exports = {
   MAX_MEMORY_ITEMS,
   sanitizeClientId,
   saveMemory,
+  updateAccountMemory,
 };

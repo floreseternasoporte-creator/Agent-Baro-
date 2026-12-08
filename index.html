@@ -484,6 +484,34 @@
       </div>
 
       <div class="settings-section">
+        <div class="settings-section-label">Personalización</div>
+        <details id="memory-settings" class="settings-group memory-settings">
+          <summary class="settings-row">
+            <span class="settings-row-content">
+              <span class="settings-row-label">Memoria de Baro</span>
+              <span class="settings-row-sub">Revisa lo que Baro recuerda de ti</span>
+            </span>
+            <span class="memory-chevron" aria-hidden="true">›</span>
+          </summary>
+          <div class="memory-body">
+            <p>Baro puede usar estos recuerdos en otros chats de tu cuenta. No guardes contraseñas ni claves.</p>
+            <p id="memory-status" role="status" aria-live="polite"></p>
+            <button id="memory-retry" type="button" class="memory-action" hidden>Volver a cargar</button>
+            <ul id="memory-items" aria-label="Recuerdos guardados"></ul>
+            <button id="memory-add" type="button" class="memory-action memory-primary" hidden>Añadir recuerdo</button>
+            <form id="memory-form" hidden>
+              <label for="memory-text">¿Qué quieres que recuerde Baro?</label>
+              <textarea id="memory-text" rows="3" maxlength="500" required placeholder="Ejemplo: Prefiero respuestas breves."></textarea>
+              <div class="memory-actions">
+                <button type="button" class="memory-action" id="memory-cancel">Cancelar</button>
+                <button type="submit" class="memory-action memory-primary" id="memory-save">Guardar recuerdo</button>
+              </div>
+            </form>
+          </div>
+        </details>
+      </div>
+
+      <div class="settings-section">
         <div class="settings-section-label">Ayuda</div>
         <div class="settings-group">
           <button class="settings-row settings-button-row" onclick="openFeedbackModal()">

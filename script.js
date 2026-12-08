@@ -866,6 +866,141 @@ async function authorizedApiFetch(url, options = {}) {
   });
 }
 
+// Memoria de la cuenta: no se conserva en el navegador ni se mezcla
+// con el estado del chat. Ignora respuestas de una cuenta anterior.
+function setupMemorySettings() {
+  const panel = document.getElementById('memory-settings');
+  if (!panel) return;
+  const status = document.getElementById('memory-status');
+  const items = document.getElementById('memory-items');
+  const add = document.getElementById('memory-add');
+  const form = document.getElementById('memory-form');
+  const field = document.getElementById('memory-text');
+  const retry = document.getElementById('memory-retry');
+  const save = document.getElementById('memory-save');
+  const cancel = document.getElementById('memory-cancel');
+  const uid = () => window.FB?.currentUser?.uid;
+  let revision = 0;
+  let busy = false;
+  let previous = null;
+
+  function reset() {
+    revision++;
+    busy = false;
+    previous = null;
+    items.replaceChildren();
+    form.reset();
+    form.hidden = add.hidden = retry.hidden = true;
+    field.disabled = save.disabled = cancel.disabled = add.disabled = false;
+    status.textContent = '';
+  }
+
+  function openEditor(text = null) {
+    if (busy) return;
+    previous = text;
+    field.value = text ?? '';
+    form.hidden = false;
+    add.hidden = true;
+    field.focus();
+  }
+
+  function closeEditor() {
+    form.reset();
+    form.hidden = true;
+    previous = null;
+    add.hidden = false;
+    add.focus();
+  }
+
+  function action(label, text, callback) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'memory-action';
+    button.textContent = label;
+    button.setAttribute('aria-label', label + ' recuerdo: ' + text.slice(0, 60));
+    button.addEventListener('click', () => { if (!busy && form.hidden) callback(); });
+    return button;
+  }
+
+  function render(memories) {
+    items.replaceChildren();
+    for (const text of memories) {
+      const row = document.createElement('li');
+      const note = document.createElement('p');
+      note.textContent = text;
+      const controls = document.createElement('div');
+      controls.className = 'memory-actions';
+      controls.append(
+        action('Editar', text, () => openEditor(text)),
+        action('Borrar', text, () => {
+          if (window.confirm('¿Borrar este recuerdo de Baro?')) request('DELETE', { previous: text });
+        }),
+      );
+      row.append(note, controls);
+      items.append(row);
+    }
+  }
+
+  async function request(method = 'GET', body) {
+    if (busy) return;
+    const owner = uid();
+    if (!owner) { status.textContent = 'Inicia sesión para ver tu memoria.'; return; }
+    const run = ++revision;
+    busy = true;
+    retry.hidden = true;
+    status.textContent = method === 'GET' ? 'Cargando recuerdos…' : 'Guardando cambios…';
+    field.disabled = save.disabled = cancel.disabled = add.disabled = true;
+    const isCurrent = () => run === revision && uid() === owner;
+    try {
+      const response = await authorizedApiFetch(API + '/agent/memory/preferences', {
+        method,
+        cache: 'no-store',
+        ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}),
+      });
+      const data = await response.json();
+      if (!isCurrent()) return;
+      if (Array.isArray(data.memory)) render(data.memory);
+      if (!response.ok || !Array.isArray(data.memory)) {
+        if (method === 'GET') retry.hidden = false;
+        throw new Error(data.error || 'No se pudo cargar la memoria.');
+      }
+      const wasEditing = !form.hidden;
+      form.hidden = true;
+      form.reset();
+      previous = null;
+      add.hidden = false;
+      add.disabled = false;
+      if (wasEditing) add.focus();
+      status.textContent = method === 'GET'
+        ? (data.memory.length ? '' : 'Aún no hay recuerdos guardados.')
+        : method === 'DELETE' ? 'Recuerdo borrado.' : 'Recuerdo guardado.';
+    } catch (error) {
+      if (!isCurrent()) return;
+      status.textContent = error instanceof TypeError ? 'No se pudo conectar. Inténtalo de nuevo.' : error.message;
+      if (method === 'GET') retry.hidden = false;
+    } finally {
+      if (isCurrent()) {
+        busy = false;
+        field.disabled = save.disabled = cancel.disabled = add.disabled = false;
+      }
+    }
+  }
+
+  panel.addEventListener('toggle', () => { reset(); if (panel.open) request(); });
+  retry.addEventListener('click', () => request());
+  add.addEventListener('click', () => openEditor());
+  cancel.addEventListener('click', closeEditor);
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const text = field.value.trim();
+    if (!text) { status.textContent = 'Escribe qué quieres que recuerde Baro.'; field.focus(); return; }
+    request(previous === null ? 'POST' : 'PATCH', { text, ...(previous === null ? {} : { previous }) });
+  });
+  window.addEventListener('baro-auth-change', () => { panel.open = false; reset(); });
+}
+
+setupMemorySettings();
+
 /** @param {string} url @param {RequestInit} [options] @param {boolean} [retry] @returns {Promise<Response>} */
 async function apiFetch(url, options = {}, retry = true) {
   await ensureSession();

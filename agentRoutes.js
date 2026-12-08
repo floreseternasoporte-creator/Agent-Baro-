@@ -12,6 +12,7 @@ const express = require('express');
 const fs = require('fs');
 const path = require('path');
 const { getOwnedSession } = require('./sessionStore');
+const { loadAuthenticatedMemory, updateAccountMemory } = require('./memoryStore');
 const git = require('./gitAgent');
 const { runCommand, TASK_PRESETS, ALLOWED_BINARIES } = require('./commandRunner');
 
@@ -351,6 +352,32 @@ router.post('/agent/init', async (req, res) => {
 // POST /api/agent/memory { sessionId, text } -> guarda un dato
 // DELETE /api/agent/memory { sessionId, index } -> olvida un dato
 // La clave persistente se deriva exclusivamente del UID Firebase verificado.
+// La gestión desde Ajustes funciona sin abrir un chat ni un repositorio.
+const accountMemoryPath = '/agent/memory/preferences';
+router.get(accountMemoryPath, (req, res) => {
+  res.set('Cache-Control', 'no-store').json({ memory: loadAuthenticatedMemory(req.auth.uid) });
+});
+
+for (const [method, action] of [['post', 'add'], ['patch', 'edit'], ['delete', 'delete']]) {
+  router[method](accountMemoryPath, (req, res) => {
+    const { previous, text } = req.body || {};
+    const clean = typeof text === 'string' ? text.trim() : '';
+    res.set('Cache-Control', 'no-store');
+    if ((action !== 'delete' && (!clean || clean.length > 500)) ||
+        (action !== 'add' && (typeof previous !== 'string' || !previous))) {
+      return res.status(400).json({ error: 'Escribe un recuerdo de hasta 500 caracteres.' });
+    }
+    const result = updateAccountMemory(req.auth.uid, action, previous, clean);
+    if (result.status === 'full') return res.status(409).json({ error: 'La memoria está llena. Borra un recuerdo antes de añadir otro.' });
+    if (result.status === 'conflict') return res.status(409).json({
+      error: 'Ese recuerdo ya existe o cambió. Revisa la lista antes de volver a intentarlo.',
+      memory: loadAuthenticatedMemory(req.auth.uid),
+    });
+    if (result.status !== 'saved') return res.status(503).json({ error: 'No se guardó el cambio. Inténtalo de nuevo.' });
+    return res.json({ memory: result.memory });
+  });
+}
+
 router.get('/agent/memory', (req, res) => {
   const session = getOwnedSession(req.query.sessionId, req.auth.uid);
   if (!session) return res.status(404).json({ error: 'Sesion no encontrada' });
