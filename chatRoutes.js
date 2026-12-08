@@ -15,7 +15,6 @@ const jobsStore = require('./jobsStore');
 const threadsStore = require('./threadsStore');
 const git = require('./gitAgent');
 const groq = require('./groqClient');
-const ollama = require('./ollamaClient');
 const { runCommand, extractAutomaticCommands, isSafeWorkspaceArgument } = require('./commandRunner');
 const { extractToolCommands } = require('./toolCommands');
 const { BARO_TOOLS, toolCallToCommand } = require('./toolsCatalog');
@@ -37,7 +36,7 @@ const router = express.Router();
 const MAX_AUTOMATIC_ROUNDS = 12;
 const MAX_COMMANDS_PER_ROUND = 5;
 const MAX_COMMAND_CONTEXT_BYTES = 30_000;
-const PLAN_MODE_READ_ONLY_TOOLS = new Set(['search', 'wikipedia', 'deep-research', 'code-review', 'read-file', 'search-files', 'list-files', 'delegate']);
+const PLAN_MODE_READ_ONLY_TOOLS = new Set(['search', 'deep-research', 'code-review', 'read-file', 'search-files', 'list-files', 'delegate']);
 
 // Mutex simple en memoria: encadena los turnos de una misma
 // sesión para que dos POST /chat simultáneos no se pisen el
@@ -52,24 +51,8 @@ function safeUrlHostname(rawUrl) {
   }
 }
 
-// ── Cadena de proveedores con FAILOVER AUTOMATICO ──────────
-// Stack 100% GRATUITO (2026-09-27, v3 brutal sin OpenRouter):
-//   1. Groq → Llama 3.3 70B (gratis con GROQ_API_KEY, rápido).
-//   2. Pollinations → GRATIS y SIN CLAVE, siempre disponible.
-//   3. Ollama local.
-// El chat NUNCA muere por falta de claves: sin GROQ_API_KEY
-// responde igual con Pollinations. Se resuelve EN CADA REQUEST
-// (no al arrancar), así que agregar una key no requiere
-// reiniciar el servidor.
-const pollinations = require('./pollinationsClient');
-
-function providerChain() {
-  const chain = [];
-  if (process.env.GROQ_API_KEY) chain.push({ name: 'Groq', client: groq });
-  chain.push({ name: 'Pollinations (gratis)', client: pollinations });
-  chain.push({ name: 'Ollama local', client: ollama });
-  return chain;
-}
+// Los turnos y el indicador de conexión usan la misma configuración.
+const { providerChain, unavailableError } = require('./chatProviders');
 
 /**
  * Intenta cada proveedor en orden hasta que uno entregue el stream.
@@ -83,20 +66,19 @@ const sleepAbortable = (ms, signal) => new Promise((resolve, reject) => {
 });
 
 async function streamWithFailover({ model, messages, signal, onDelta, onProvider }) {
-  let lastError = null;
   for (const { name, client } of providerChain()) {
     // Los proveedores gratuitos devuelven vacío o 429 de forma
     // intermitente: reintentos con pausa antes de bajar de
     // proveedor rescatan la mayoría de esos turnos. Pollinations
     // (pool anónimo con nodos desiguales) recibe un intento extra
     // y pausas más largas.
-    const maxAttempts = name.startsWith('Pollinations') ? 3 : 2;
-    const retryDelays = name.startsWith('Pollinations') ? [2000, 6000] : [1500, 1500];
+    const maxAttempts = name === 'Pollinations' ? 3 : 2;
+    const retryDelays = name === 'Pollinations' ? [2000, 6000] : [1500, 1500];
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
       let started = false;
       try {
         const result = await client.streamChat({
-          model,
+          model: name === 'Groq' ? model : undefined,
           messages,
           signal,
           onDelta: (delta, fullText) => {
@@ -109,7 +91,6 @@ async function streamWithFailover({ model, messages, signal, onDelta, onProvider
         // se prueba el siguiente proveedor en vez de entregar un
         // turno en blanco al usuario.
         if (!(result && String(result).trim())) {
-          lastError = new Error(`${name} devolvió una respuesta vacía`);
           console.error(`[baro] proveedor ${name} devolvió vacío (intento ${attempt + 1}), ${attempt < maxAttempts - 1 ? 'reintentando' : 'probando siguiente'}`);
           if (attempt < maxAttempts - 1) { await sleepAbortable(retryDelays[attempt] || 1500, signal); continue; }
           break;
@@ -117,7 +98,6 @@ async function streamWithFailover({ model, messages, signal, onDelta, onProvider
         return result;
       } catch (e) {
         if (e.name === 'AbortError') throw e;
-        lastError = e;
         if (started) throw e;
         console.error(`[baro] proveedor ${name} fallo (intento ${attempt + 1}), probando siguiente:`, e.message);
         if (attempt < maxAttempts - 1 && (e.status === 429 || e.status >= 500 || !e.status)) { await sleepAbortable(retryDelays[attempt] || 1500, signal); continue; }
@@ -125,9 +105,7 @@ async function streamWithFailover({ model, messages, signal, onDelta, onProvider
       }
     }
   }
-  const err = new Error(lastError ? `No se pudo responder. Último error: ${lastError.message}` : 'Servicio no disponible');
-  err.status = lastError?.status || 503;
-  throw err;
+  throw unavailableError();
 }
 
 /**
@@ -139,16 +117,15 @@ async function streamWithFailover({ model, messages, signal, onDelta, onProvider
  * Una respuesta con SOLO tool_calls y texto vacío es un éxito.
  */
 async function streamWithFailoverTools({ model, messages, tools, signal, onDelta, onProvider }) {
-  let lastError = null;
   for (const { name, client } of providerChain()) {
-    const maxAttempts = name.startsWith('Pollinations') ? 3 : 2;
-    const retryDelays = name.startsWith('Pollinations') ? [2000, 6000] : [1500, 1500];
+    const maxAttempts = name === 'Pollinations' ? 3 : 2;
+    const retryDelays = name === 'Pollinations' ? [2000, 6000] : [1500, 1500];
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
       let started = false;
       try {
         const call = typeof client.streamChatWithTools === 'function'
           ? await client.streamChatWithTools({
-              model,
+              model: name === 'Groq' ? model : undefined,
               messages,
               tools,
               signal,
@@ -160,7 +137,7 @@ async function streamWithFailoverTools({ model, messages, tools, signal, onDelta
             })
           : await (async () => {
               const text = await client.streamChat({
-                model,
+                model: name === 'Groq' ? model : undefined,
                 messages,
                 signal,
                 onDelta: (delta, fullText) => {
@@ -174,7 +151,6 @@ async function streamWithFailoverTools({ model, messages, tools, signal, onDelta
         const text = call.text || '';
         const toolCalls = Array.isArray(call.toolCalls) ? call.toolCalls : [];
         if (!text.trim() && !toolCalls.length) {
-          lastError = new Error(`${name} devolvió una respuesta vacía`);
           console.error(`[baro] proveedor ${name} devolvió vacío (intento ${attempt + 1}), ${attempt < maxAttempts - 1 ? 'reintentando' : 'probando siguiente'}`);
           if (attempt < maxAttempts - 1) { await sleepAbortable(retryDelays[attempt] || 1500, signal); continue; }
           break;
@@ -182,7 +158,6 @@ async function streamWithFailoverTools({ model, messages, tools, signal, onDelta
         return { text, toolCalls, toolsSupported: call.toolsSupported !== false, provider: name };
       } catch (e) {
         if (e.name === 'AbortError') throw e;
-        lastError = e;
         if (started) throw e;
         console.error(`[baro] proveedor ${name} fallo (intento ${attempt + 1}), probando siguiente:`, e.message);
         if (attempt < maxAttempts - 1 && (e.status === 429 || e.status >= 500 || !e.status)) { await sleepAbortable(retryDelays[attempt] || 1500, signal); continue; }
@@ -190,9 +165,7 @@ async function streamWithFailoverTools({ model, messages, tools, signal, onDelta
       }
     }
   }
-  const err = new Error(lastError ? `No se pudo responder. Último error: ${lastError.message}` : 'Servicio no disponible');
-  err.status = lastError?.status || 503;
-  throw err;
+  throw unavailableError();
 }
 
 /**
@@ -761,41 +734,6 @@ async function runToolCommand(command, send, session, signal, sourceText = '', t
         send('log', { type: 'ok', title: `Búsqueda completada`, detail: `${step.count} resultado(s)` });
         send('computer', { mode: 'browser', action: 'search_done', count: step.count });
         break;
-      case 'wiki_start':
-        send('log', { type: 'run', title: `Buscando un dato: "${step.query}"` });
-        send('computer', { mode: 'browser', action: 'search', engine: 'wikipedia', query: step.query });
-        break;
-      case 'wiki_visit':
-        send('log', { type: 'info', title: `Artículo encontrado: ${step.title}` });
-        send('computer', { mode: 'browser', action: 'visit', url: `https://es.wikipedia.org/wiki/${encodeURIComponent(step.title.replace(/ /g, '_'))}`, title: step.title, snippet: 'Abriendo artículo…' });
-        break;
-      case 'wiki_done':
-        send('log', { type: step.found ? 'ok' : 'err', title: step.found ? 'Dato encontrado' : 'No se encontró artículo' });
-        if (step.found) send('computer', { mode: 'browser', action: 'visit', url: step.url, title: step.title, snippet: step.extract });
-        else send('computer', { mode: 'browser', action: 'search_done', count: 0 });
-        break;
-      case 'video_start':
-        send('log', { type: 'run', title: `Generando video (${step.targetSeconds}s)` });
-        send('computer', { mode: 'terminal', action: 'run', command: `generar-video --duracion ${step.targetSeconds}s` });
-        break;
-      case 'video_clip_start':
-        send('log', { type: 'run', title: `Clip ${step.clipIndex}: generando ${step.clipDuration}s` });
-        send('computer', { mode: 'terminal', action: 'output', text: `[clip ${step.clipIndex}] generando ${step.clipDuration}s…`, ok: true });
-        break;
-      case 'video_clip_progress': {
-        const statusEs = { queued: 'en cola', processing: 'procesando', succeeded: 'listo', failed: 'falló' }[step.status] || 'procesando';
-        send('log', { type: 'info', title: `Clip ${step.clipIndex}: ${statusEs}` });
-        send('computer', { mode: 'terminal', action: 'output', text: `[clip ${step.clipIndex}] estado: ${statusEs}`, ok: true });
-        break;
-      }
-      case 'video_clip_ready':
-        send('log', { type: 'ok', title: `Clip ${step.clipIndex} listo`, detail: step.url });
-        send('computer', { mode: 'terminal', action: 'output', text: `[clip ${step.clipIndex}] listo → ${step.url}`, ok: true });
-        break;
-      case 'video_done':
-        send('log', { type: 'ok', title: 'Video completo', detail: `${step.clips} clip(s), ${step.totalSeconds}s totales` });
-        send('computer', { mode: 'terminal', action: 'done', text: `Video completo: ${step.clips} clip(s), ${step.totalSeconds}s totales`, ok: true });
-        break;
       case 'image_edit_start':
         send('log', { type: 'run', title: 'Editando imagen con IA', detail: step.instruction });
         send('computer', { mode: 'terminal', action: 'run', command: `editar-imagen "${step.instruction}"` });
@@ -859,16 +797,6 @@ async function runToolCommand(command, send, session, signal, sourceText = '', t
       const result = await tools.webSearch({ query: command.query, onStep, signal });
       const lines = result.results.map((r, i) => `${i + 1}. **${r.title}** — ${r.url}\n   ${r.snippet}`).join('\n\n');
       return `### Resultado de búsqueda web: "${command.query}"\n${result.answer ? `Respuesta directa: ${result.answer}\n\n` : ''}${lines || 'Sin resultados.'}`;
-    }
-    if (command.tool === 'wikipedia') {
-      const result = await tools.wikipediaLookup({ query: command.query, onStep, signal });
-      if (!result.found) return `### Wikipedia: "${command.query}"\nNo se encontró ningún artículo relevante.`;
-      return `### Wikipedia: ${result.title}\n${result.extract}\n\nFuente: ${result.url}`;
-    }
-    if (command.tool === 'video') {
-      const result = await tools.generateVideo({ prompt: command.prompt, durationSec: command.durationSec, onStep, signal });
-      const clipList = result.clips.map((c) => `- Clip ${c.index} (${c.seconds}s): ${c.url}`).join('\n');
-      return `### Video generado: "${command.prompt}"\nDuración total: ${result.totalSeconds}s en ${result.clips.length} clip(s)\n${clipList}`;
     }
     if (command.tool === 'image') {
       const result = await tools.editImage({ imageUrl: command.imageUrl, instruction: command.instruction, onStep, signal });
@@ -1096,6 +1024,7 @@ function summarizeDiffResults(results) {
 // nombres de claves, proveedores, rutas ni códigos internos. El detalle
 // técnico queda en el log del servidor para quien lo administra.
 function friendlyError(e) {
+  if (e?.code === 'chat_provider_unavailable') return 'Baro no pudo responder en este momento. Inténtalo de nuevo en unos minutos.';
   const msg = e && e.message ? String(e.message) : '';
   if (msg) console.error('[baro] error del turno:', msg);
   if (/API_KEY|_KEY|clave/i.test(msg)) return 'Una función no está configurada en el servidor.';

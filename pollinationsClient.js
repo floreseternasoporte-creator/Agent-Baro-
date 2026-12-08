@@ -1,39 +1,30 @@
-// ═══════════════════════════════════════════════════════
-// pollinationsClient.js
-// Proveedor GRATUITO y SIN CLAVE: la API publica de
-// Pollinations, compatible con OpenAI, con streaming SSE real.
-// Es el respaldo universal en la cadena de failover: si no hay
-// GROQ_API_KEY configurada, el agente SIGUE FUNCIONANDO sin que
-// el usuario tenga que pegar ninguna clave. Verificado en vivo
-// el 2026-09-16: POST https://text.pollinations.ai/openai con
-// {"stream": true} devuelve deltas SSE reales sin autenticacion.
-// ═══════════════════════════════════════════════════════
-
+// API de chat autenticada de Pollinations (sin exponer la clave al navegador).
 const { buildSystemPrompt } = require('./groqClient');
 const { accumulateToolCallDeltas, finalizeToolCalls } = require('./toolsCatalog');
 
-const POLLINATIONS_URL = 'https://text.pollinations.ai/openai';
-// v6: el modelo por defecto ya NO es 'openai-fast' (gpt-oss-20b).
-// Verificado en vivo el 2026-10-23: con prompts de agente (system
-// largo + comandos tipo "Crear script:"), gpt-oss corta el stream
-// tras el razonamiento y nunca entrega contenido (y en no-stream
-// devuelve 400 "unexpected tokens... to=Crear" de su parser
-// harmony). El modelo 'openai' en streaming entrega el contenido
-// completo con el mismo payload. Override: POLLINATIONS_MODEL.
-const DEFAULT_MODEL = process.env.POLLINATIONS_MODEL || 'openai';
+const POLLINATIONS_URL = 'https://gen.pollinations.ai/v1/chat/completions';
+const configuredModel = process.env.POLLINATIONS_MODEL?.trim();
+const resolveModel = (model) => ['openai', 'openai-fast'].includes(model) ? 'openai/gpt-4o-mini' : model;
+const DEFAULT_MODEL = resolveModel(configuredModel) || 'openai/gpt-4o-mini';
+
+function requestHeaders() {
+  const key = process.env.POLLINATIONS_API_KEY?.trim();
+  if (!key) throw Object.assign(new Error('Pollinations no configurado.'), { status: 401 });
+  return { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` };
+}
 
 /**
  * Chat con streaming SSE real. Misma firma que groqClient/
  * ollamaClient para que el failover sea
  * transparente: onDelta(chunk, fullText) por cada fragmento.
  */
-async function streamChat({ model, messages, signal, onDelta }) {
+async function streamChat({ messages, signal, onDelta }) {
   const resp = await fetch(POLLINATIONS_URL, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: requestHeaders(),
     signal,
     body: JSON.stringify({
-      model: model || DEFAULT_MODEL,
+      model: DEFAULT_MODEL,
       messages,
       stream: true,
       temperature: 0.13,
@@ -95,7 +86,7 @@ async function checkHealth() {
   try {
     const r = await fetch(POLLINATIONS_URL, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: requestHeaders(),
       signal: AbortSignal.timeout(12000),
       body: JSON.stringify({
         model: DEFAULT_MODEL,
@@ -119,9 +110,9 @@ async function checkHealth() {
  * devuelve toolsSupported:false para que el turno use el protocolo
  * de texto. Nunca se finge que hubo tools.
  */
-async function streamChatWithTools({ model, messages, tools, signal, onDelta }) {
+async function streamChatWithTools({ messages, tools, signal, onDelta }) {
   const payload = {
-    model: model || DEFAULT_MODEL,
+    model: DEFAULT_MODEL,
     messages,
     stream: true,
     temperature: 0.13,
@@ -133,7 +124,7 @@ async function streamChatWithTools({ model, messages, tools, signal, onDelta }) 
   try {
     resp = await fetch(POLLINATIONS_URL, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: requestHeaders(),
       signal,
       body: JSON.stringify(payload),
     });
@@ -146,7 +137,7 @@ async function streamChatWithTools({ model, messages, tools, signal, onDelta }) 
     try { detail = JSON.stringify(await resp.json()); } catch { detail = await resp.text().catch(() => ''); }
     if (resp.status === 400 && /tool|function/i.test(detail)) {
       console.error('[baro] Pollinations no acepta tools, degradando a texto');
-      const text = await streamChat({ model, messages, signal, onDelta });
+      const text = await streamChat({ messages, signal, onDelta });
       return { text, toolCalls: [], finishReason: null, toolsSupported: false };
     }
     const err = new Error(`Error ${resp.status} del servicio de chat`);

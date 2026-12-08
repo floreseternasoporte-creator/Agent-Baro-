@@ -18,7 +18,8 @@ const pollinations = require('../pollinationsClient');
 const ollama = require('../ollamaClient');
 
 test('el catálogo tiene 19 tools con schema OpenAI válido', () => {
-  assert.equal(BARO_TOOLS.length, 19);
+  assert.equal(BARO_TOOLS.length, 17);
+  assert.equal(BARO_TOOLS.some((tool) => tool.function.name === 'lookup_wikipedia'), false);
   const names = new Set();
   for (const tool of BARO_TOOLS) {
     assert.equal(tool.type, 'function');
@@ -58,10 +59,9 @@ test('toolCallToCommand produce los mismos comandos que el protocolo de texto', 
     toolCallToCommand({ name: 'apply_diff', arguments: { diff: '--- a/x\n+++ b/x' } }),
     { kind: 'diff', diff: '--- a/x\n+++ b/x' }
   );
-  assert.deepEqual(
-    toolCallToCommand({ name: 'generate_video', arguments: { prompt: 'gato', durationSec: 9999 } }),
-    { kind: 'command', command: { tool: 'video', prompt: 'gato', durationSec: 600 } }
-  );
+  assert.equal(toolCallToCommand({ name: 'generate_video', arguments: { prompt: 'gato' } }).kind, 'invalid');
+  assert.equal(toolCallToCommand({ name: 'lookup_wikipedia', arguments: { query: 'París' } }).kind, 'invalid');
+
 });
 
 // C17 (Lote 2): las tools de archivo producen los mismos comandos que

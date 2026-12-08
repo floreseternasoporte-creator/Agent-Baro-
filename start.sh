@@ -8,6 +8,7 @@
 set -e
 
 echo "[DevAgent] Iniciando Ollama..."
+export OLLAMA_ENABLED=true
 ollama serve &
 
 echo "[DevAgent] Esperando que Ollama esté listo..."

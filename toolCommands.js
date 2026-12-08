@@ -10,8 +10,6 @@
 //   Buscar: últimas noticias sobre IA
 //   Investigación profunda: el estado de la fusión nuclear en 2026
 //   Nota: el usuario prefiere npm sobre yarn (memoria de la sesión)
-//   Wikipedia: torre eiffel
-//   Generar video: un gato astronauta caminando en la luna, 20s
 //   Generar imagen: un castillo flotante al atardecer, estilo anime
 //   Editar imagen: <url> :: ponle un sombrero de mago
 //   Recuerda: mi nombre es Darel y mi proyecto se llama Atenis
@@ -128,23 +126,6 @@ function extractToolCommands(text) {
       const kind = ['explore', 'review', 'general'].includes((kindRaw || '').trim()) ? kindRaw.trim() : 'explore';
       const key = `delegate\u0000${task}\u0000${kind}`;
       if (!seen.has(key)) { seen.add(key); commands.push({ tool: 'delegate', task, kind }); }
-      continue;
-    }
-
-    if ((match = rawLine.match(/^\s*(?:[-*]\s*)?Wikipedia:\s*(.+?)\s*$/i))) {
-      const query = match[1];
-      const key = `wikipedia\u0000${query}`;
-      if (!seen.has(key)) { seen.add(key); commands.push({ tool: 'wikipedia', query }); }
-      continue;
-    }
-
-    if ((match = rawLine.match(/^\s*(?:[-*]\s*)?Generar video:\s*(.+?)\s*$/i))) {
-      const raw = match[1];
-      const durMatch = raw.match(/,?\s*(\d+)\s*s(?:eg(?:undos)?)?\s*$/i);
-      const durationSec = durMatch ? parseInt(durMatch[1], 10) : 15;
-      const prompt = durMatch ? raw.slice(0, durMatch.index).trim() : raw;
-      const key = `video\u0000${prompt}\u0000${durationSec}`;
-      if (!seen.has(key)) { seen.add(key); commands.push({ tool: 'video', prompt, durationSec }); }
       continue;
     }
 

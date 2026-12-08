@@ -56,28 +56,13 @@ router.post('/tools/search', sseHandler(async (req, onStep) => {
   return tools.webSearch({ query, topic, onStep });
 }));
 
-// ── Wikipedia ──────────────────────────────────────────────
-router.post('/tools/wikipedia', sseHandler(async (req, onStep) => {
-  const { query, lang } = req.body || {};
-  if (!query) throw new Error('Falta "query"');
-  return tools.wikipediaLookup({ query, lang, onStep });
-}));
-
-// ── Generación de video (Seedance) ─────────────────────────
-router.post('/tools/video', sseHandler(async (req, onStep) => {
-  const { prompt, durationSec, referenceImageUrl } = req.body || {};
-  if (!prompt) throw new Error('Falta "prompt"');
-  return tools.generateVideo({ prompt, durationSec, referenceImageUrl, onStep });
-}));
-
-router.get('/tools/video/usage', (_req, res) => {
-  res.json({
-    usedToday: tools.getVideoUsageToday(),
-    maxPerDay: tools.MAX_VIDEOS_PER_DAY,
-    maxTotalSeconds: tools.MAX_TOTAL_SECONDS,
-    maxClipSeconds: tools.MAX_CLIP_SECONDS,
-  });
-});
+// Los clientes antiguos reciben un aviso sin acceder a esos proveedores.
+router.post('/tools/wikipedia', (_req, res) =>
+  res.status(410).json({ error: 'Usa la búsqueda web para consultar fuentes.' }));
+router.post('/tools/video', (_req, res) =>
+  res.status(410).json({ error: 'Baro no genera videos actualmente.' }));
+router.get('/tools/video/usage', (_req, res) =>
+  res.status(410).json({ error: 'Baro no genera videos actualmente.' }));
 
 // ── Generación de imágenes con IA (Pollinations, GRATIS sin clave) ──
 router.post('/tools/image', sseHandler(async (req, onStep) => {
