@@ -295,9 +295,7 @@ function showScreen(name) {
   if (name === 'files') renderFileList();
   if (name === 'tasks') renderTaskScreen();
   if (name === 'chats') { renderChatsList(); loadThreads(); }
-  // v8: en móvil el chat arranca oculto (inicio = lista); al entrar,
-  // el textarea necesita su altura real (autoGrow con scrollHeight 0
-  // lo dejaba en 0px y el placeholder se veía recortado).
+  // Al volver al chat, vuelve a medir el campo en su ancho visible.
   if (name === 'chat') autoGrow();
 }
 
@@ -2543,8 +2541,7 @@ function doQuickPrefill(text) {
   showScreen('chat');
   const inp = document.getElementById('inp');
   inp.value = text;
-  inp.style.height = 'auto';
-  inp.style.height = inp.scrollHeight + 'px';
+  autoGrow();
   inp.focus();
   inp.setSelectionRange(text.length, text.length);
 }
@@ -3067,10 +3064,9 @@ document.getElementById('inp').addEventListener('input', autoGrow);
 loadSettings();
 renderQuickCards();
 restoreChatHistory();
-// BARO v8 — en móvil la lista de chats es la pantalla de inicio,
-// como en las apps de chat: avatar + nuevo chat + buscar.
+// El chat queda listo al abrir Baro; las conversaciones siguen en la cabecera.
 syncUserAvatar();
-if (window.matchMedia('(max-width: 768px)').matches) showScreen('chats');
+showScreen('chat');
 // NO llamamos initSession() aqui: esperamos a Firebase Auth.
 
 // ═══════════════════════════════════════════
