@@ -25,9 +25,7 @@ const agentRoutes = require('./agentRoutes');
 const authRoutes = require('./authRoutes');
 const toolsRoutes = require('./toolsRoutes');
 
-const groq = require('./groqClient');
-const ollama = require('./ollamaClient');
-const pollinations = require('./pollinationsClient');
+const { providerChain } = require('./chatProviders');
 const feedbackRoutes = require('./feedbackRoutes');
 const visionClient = require('./visionClient');
 const { closeAgentBrowser } = require('./computerUse');
@@ -120,29 +118,15 @@ app.get('/api/health', (_req, res) => {
 });
 
 app.get('/api/config', async (_req, res) => {
-  // Cadena real de proveedores (misma que usa /api/chat con failover),
-  // 100% gratuita: Groq (gratis con key) > Pollinations (GRATIS, sin
-  // clave, siempre disponible) > Ollama local. El chat NUNCA muere
-  // por falta de claves: sin GROQ_API_KEY responde igual.
-  const chain = [];
-  if (process.env.GROQ_API_KEY) chain.push('Groq');
-  chain.push('Pollinations (gratis)');
-  chain.push('Ollama local');
-  let providerName = chain[0];
-  // El cliente "principal" es el primero de la cadena que tenga key.
-  const client = process.env.GROQ_API_KEY ? groq : pollinations;
-  let ai = await client.checkHealth();
-  // Si el principal no responde pero Ollama local sí, la app SÍ está
-  // lista (el chat cae a Ollama por failover): repórtalo tal cual en
-  // vez de anunciar "sin IA" con el agente funcionando.
-  if (!ai.ready) {
+  const providers = providerChain();
+  const chain = providers.map(({ name }) => name);
+  let providerName = null;
+  let ai = { ready: false, model: null };
+  for (const { name, client } of providers) {
     try {
-      const o = await ollama.checkHealth();
-      if (o.ready) {
-        ai = { ready: true, model: o.model };
-        providerName = 'Ollama local';
-      }
-    } catch { /* sin Ollama: se queda el estado del principal */ }
+      const health = await client.checkHealth();
+      if (health.ready) { ai = health; providerName = name; break; }
+    } catch { /* Intentar con el siguiente proveedor configurado. */ }
   }
   res.json({
     ollamaReady: ai.ready, // legacy: en realidad es el health del cliente principal
@@ -151,7 +135,7 @@ app.get('/api/config', async (_req, res) => {
     aiModel: ai.model,
     aiProvider: providerName,
     providerChain: chain,
-    freeProvider: 'Pollinations (gratis)',
+    freeProvider: null,
     authTokenRequired: !!process.env.AGENT_API_TOKEN,
     serverTime: new Date().toISOString(),
     githubPreconfigured: !!process.env.GITHUB_TOKEN,
@@ -159,8 +143,8 @@ app.get('/api/config', async (_req, res) => {
     tools: {
       webSearch: !!process.env.TAVILY_API_KEY,
       deepResearch: !!process.env.TAVILY_API_KEY,
-      wikipedia: true, // API pública, no requiere key
-      video: !!process.env.BYTEPLUS_API_KEY,
+      wikipedia: false,
+      video: false,
       imageEdit: true, // Pollinations: gratis, sin clave, siempre
       imageGen: true, // Pollinations/FLUX: gratis, sin clave, siempre
       voice: false, // v6: la función de audio se eliminó por completo (solo texto)

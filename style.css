@@ -2433,3 +2433,9 @@ body.side-open #sidebar{transform:translateX(0)}
 #memory-form label { display: block; margin: 10px 0 6px; }
 #memory-text { box-sizing: border-box; display: block; width: 100%; resize: vertical; margin-bottom: 8px; padding: 10px; border: 1px solid var(--hair-soft, #9994); border-radius: 12px; background: transparent; color: inherit; font: inherit; font-size: 1rem; }
 @media (prefers-reduced-motion: reduce) { .memory-chevron { transition: none; } }
+
+.search-response > p { white-space: pre-wrap; margin: 0 0 8px; }
+.source-disclosure { margin: 6px 0; color: inherit; }
+.source-disclosure > summary { min-height: 44px; align-content: center; cursor: pointer; font-size: .88rem; font-weight: 650; }
+.source-disclosure .media-search-list { border-radius: 12px; overflow: hidden; }
+.source-disclosure .media-search-item { overflow-wrap: anywhere; }

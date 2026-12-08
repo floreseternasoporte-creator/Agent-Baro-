@@ -8,7 +8,7 @@
 // repo. Aislamiento por allowlist de solo lectura, no por
 // copia del workspace: el subagente solo puede leer archivos,
 // buscar en archivos, listar, buscar en internet y consultar
-// Wikipedia. Si el modelo intenta cualquier otra cosa, se
+// Internet. Si el modelo intenta cualquier otra cosa, se
 // le dice que no está disponible en este modo y sigue.
 //
 // Límites: 6 rondas y 120 s por subtarea. Si el turno
@@ -49,9 +49,9 @@ const SUBAGENT_KINDS = {
 };
 
 // Tools nativas que el subagente puede usar (solo lectura).
-const SUBAGENT_TOOL_NAMES = ['read_file', 'search_files', 'list_files', 'search_web', 'lookup_wikipedia'];
+const SUBAGENT_TOOL_NAMES = ['read_file', 'search_files', 'list_files', 'search_web'];
 // Comandos internos equivalentes (vía nativa o vía texto).
-const SUBAGENT_COMMAND_TOOLS = new Set(['read-file', 'search-files', 'list-files', 'search', 'wikipedia']);
+const SUBAGENT_COMMAND_TOOLS = new Set(['read-file', 'search-files', 'list-files', 'search']);
 
 function normalizeKind(kind) {
   return Object.prototype.hasOwnProperty.call(SUBAGENT_KINDS, kind) ? kind : 'explore';
@@ -86,11 +86,6 @@ async function dispatchSubagentCommand(command, session, signal) {
       const result = await tools.webSearch({ query: command.query, signal });
       const lines = result.results.map((r, i) => `${i + 1}. ${r.title} — ${r.url}\n   ${r.snippet}`).join('\n\n');
       return capText(`### Resultado de búsqueda web: "${command.query}"\n${result.answer ? `Respuesta directa: ${result.answer}\n\n` : ''}${lines || 'Sin resultados.'}`);
-    }
-    case 'wikipedia': {
-      const result = await tools.wikipediaLookup({ query: command.query, signal });
-      if (!result.found) return `### Wikipedia: "${command.query}"\nNo se encontró ningún artículo relevante.`;
-      return capText(`### Wikipedia: ${result.title}\n${result.extract}\n\nFuente: ${result.url}`);
     }
     default:
       return null;

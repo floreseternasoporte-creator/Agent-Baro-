@@ -86,11 +86,6 @@ const QUICK_TASKS = {
       prompt: 'Generar imagen: ',
     },
     {
-      id: 'video', color: 'purple', title: 'Generar video', sub: 'Vídeo corto a partir de texto',
-      icon: '<path d="M17 10.5V7a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-3.5l4 4v-11l-4 4z"/>',
-      prompt: 'Generar video: ',
-    },
-    {
       id: 'sheet', color: 'green', title: 'Hoja de cálculo', sub: 'Excel real y descargable',
       icon: '<path d="M3 3h8v8H3V3zm10 0h8v8h-8V3zM3 13h8v8H3v-8zm10 0h8v8h-8v-8z"/>',
       prompt: 'Hoja de cálculo: ',
@@ -113,12 +108,7 @@ const QUICK_TASKS = {
       prompt: 'Buscar: ',
     },
     {
-      id: 'wikipedia', color: 'green', title: 'Buscar un dato', sub: 'Respuestas rápidas con fuentes',
-      icon: '<path d="M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zm6.93 6h-2.95a15.65 15.65 0 0 0-1.38-3.56A8.03 8.03 0 0 1 18.92 8zM12 4.04c.83 1.2 1.48 2.53 1.91 3.96h-3.82c.43-1.43 1.08-2.76 1.91-3.96zM4.26 14C4.1 13.36 4 12.69 4 12s.1-1.36.26-2h3.38c-.08.66-.14 1.32-.14 2 0 .68.06 1.34.14 2H4.26zM4.34 16h3.02c.2.9.55 1.76 1.03 2.56A8.03 8.03 0 0 1 4.34 16zM8.56 8H5.61a8.03 8.03 0 0 1 4.03-3.56C9.17 5.24 8.72 6.55 8.56 8zM12 19.96c-.83-1.2-1.48-2.53-1.91-3.96h3.82c-.43 1.43-1.08 2.76-1.91 3.96zM13.34 14H10.66c-.09-.66-.16-1.32-.16-2 0-.68.07-1.35.16-2h2.68c.09.65.16 1.32.16 2 0 .68-.07 1.35-.16 2zm.25 5.56c.48-.8.83-1.66 1.03-2.56h3.02a8.03 8.03 0 0 1-4.05 2.56zM15.45 14c.08-.66.14-1.32.14-2 0-.68-.06-1.34-.14-2h3.29c.16.64.26 1.31.26 2s-.1 1.36-.26 2h-3.29z"/>',
-      prompt: 'Busca un dato sobre ',
-    },
-    {
-      id: 'imageedit', color: 'amber', title: 'Editar/animar imagen', sub: 'Sube o pega una URL',
+      id: 'imageedit', color: 'amber', title: 'Editar imagen', sub: 'Sube o pega una URL',
       icon: '<path d="M21 19V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z"/>',
       prompt: 'Editar imagen: ',
     },
@@ -1710,15 +1700,11 @@ function cvBrowser(payload) {
   if (_cvMode !== 'browser') { _cvMode = 'browser'; cvSetBody(''); }
 
   if (payload.action === 'search') {
-    const engineLabel = payload.engine === 'wikipedia' ? 'Enciclopedia' : 'google.com/search';
-    const engineUrl = payload.engine === 'wikipedia'
-      ? `es.wikipedia.org/w/index.php?search=${encodeURIComponent(payload.query)}`
-      : `google.com/search?q=${encodeURIComponent(payload.query)}`;
-    cvSetAddress(engineUrl, true);
+    cvSetAddress('Búsqueda web', true);
     cvSetBody(`
       <div class="cv-search-row">
         <svg viewBox="0 0 24 24" fill="currentColor" width="14" height="14"><path d="M15.5 14h-.79l-.28-.27a6.5 6.5 0 1 0-.7.7l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0A4.5 4.5 0 1 1 14 9.5 4.5 4.5 0 0 1 9.5 14z"/></svg>
-        <div>Buscando en <b>${esc(engineLabel)}</b>: “${esc(payload.query)}”<span class="cv-term-caret"></span></div>
+        <div>Buscando: “${esc(payload.query)}”<span class="cv-term-caret"></span></div>
       </div>
     `);
   } else if (payload.action === 'visit') {
@@ -1863,52 +1849,41 @@ function renderMediaBlock(kind, raw) {
   return `<div class="media-card"><div class="media-card-body" style="padding:10px 12px;font-size:12px;white-space:pre-wrap">${esc(raw)}</div></div>`;
 }
 
+function renderSourceList(items) {
+  const links = [];
+  for (const [, title, rawUrl, snippet] of items) {
+    let url;
+    try { url = new URL(rawUrl); } catch { continue; }
+    if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) continue;
+    links.push(`<a class="media-search-item" href="${esc(url.href)}" target="_blank" rel="noopener noreferrer">
+      <div class="media-search-item-title">${esc(title)}</div>
+      <div class="media-search-item-url">${esc(url.hostname)}</div>
+      ${snippet ? `<div class="media-search-item-snippet">${esc(snippet)}</div>` : ''}
+    </a>`);
+  }
+  if (!links.length) return '';
+  return `<details class="source-disclosure"><summary>Fuentes (${links.length})</summary>
+    <div class="media-search-list">${links.join('')}</div></details>`;
+}
+
 function renderSearchCard(raw) {
-  const titleMatch = raw.match(/^### Resultado de búsqueda web: "(.+)"/);
-  const query = titleMatch ? titleMatch[1] : 'Búsqueda';
-  const answerMatch = raw.match(/Respuesta directa: ([\s\S]*?)\n\n/);
+  const answerMatch = raw.match(/Respuesta directa: ([\s\S]*?)(?:\n\n|$)/);
   const items = [...raw.matchAll(/\d+\.\s\*\*(.+?)\*\*\s—\s(\S+)\n\s*(.*)/g)];
-
-  const answerHtml = answerMatch ? `<div class="media-search-answer">${esc(answerMatch[1].trim())}</div>` : '';
-  const listHtml = items.length
-    ? `<div class="media-search-list">${items.map(([, title, url, snippet]) => `
-        <a class="media-search-item" href="${esc(url)}" target="_blank" rel="noopener">
-          <div class="media-search-item-title">${esc(title)}</div>
-          <div class="media-search-item-url">${esc(new URL(url).hostname)}</div>
-          <div class="media-search-item-snippet">${esc(snippet || '')}</div>
-        </a>`).join('')}</div>`
-    : `<div class="media-card-body" style="padding:12px;font-size:12px;color:var(--text3)">Sin resultados.</div>`;
-
-  return `<div class="media-card">
-    <div class="media-card-head">
-      <div class="media-card-ic search"><svg viewBox="0 0 16 16" fill="currentColor"><path d="M10.68 11.74a6 6 0 01-7.922-8.982 6 6 0 018.982 7.922l3.04 3.04a.749.749 0 01-.326 1.275.749.749 0 01-.734-.215l-3.04-3.04z"/></svg></div>
-      <div class="media-card-title">${esc(query)}</div>
-      <div class="media-card-badge">${items.length} resultado${items.length===1?'':'s'}</div>
-    </div>
-    ${answerHtml}${listHtml}
+  const answer = answerMatch?.[1].trim();
+  const sources = renderSourceList(items);
+  return `<div class="search-response">
+    ${answer ? `<p>${esc(answer)}</p>` : sources ? '' : '<p>No encontré resultados para esa búsqueda.</p>'}
+    ${sources}
   </div>`;
 }
 
+// Los chats antiguos conservan el texto y el enlace, no la tarjeta especial.
 function renderWikiCard(raw) {
-  const titleMatch = raw.match(/^### Wikipedia: (.+)/);
-  const title = titleMatch ? titleMatch[1].replace(/^"|"$/g, '') : 'Dato';
-  const notFound = raw.includes('No se encontró ningún artículo');
-  const urlMatch = raw.match(/Fuente: (\S+)/);
-  const extract = raw
-    .replace(/^### Wikipedia: .+\n?/, '')
-    .replace(/\n\nFuente: \S+\s*$/, '')
-    .trim();
-
-  return `<div class="media-card">
-    <div class="media-card-head">
-      <div class="media-card-ic search" style="background:rgba(88,127,92,.1);color:var(--green)"><svg viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 100 16A8 8 0 008 0zM1.5 8a6.5 6.5 0 1113 0 6.5 6.5 0 01-13 0z"/></svg></div>
-      <div class="media-card-title">${esc(title)}</div>
-      <div class="media-card-badge">Enciclopedia</div>
-    </div>
-    <div class="media-card-body" style="padding:10px 12px;font-size:12.5px;color:var(--text2);line-height:1.6">
-      ${notFound ? 'No se encontró ningún artículo relevante.' : esc(extract)}
-    </div>
-    ${urlMatch ? `<div class="media-card-footer"><a href="${esc(urlMatch[1])}" target="_blank" rel="noopener" style="color:var(--accent2);font-weight:600">Ver artículo completo →</a></div>` : ''}
+  const title = raw.match(/^### Wikipedia: (.+)/)?.[1]?.replace(/^"|"$/g, '') || 'Artículo';
+  const extract = raw.replace(/^### Wikipedia: .+\n?/, '').replace(/\n\nFuente: \S+\s*$/, '').trim();
+  const source = raw.match(/\n\nFuente: (\S+)\s*$/)?.[1];
+  return `<div class="search-response"><p>${esc(extract)}</p>
+    ${source ? renderSourceList([[null, title, source]]) : ''}
   </div>`;
 }
 
@@ -2163,9 +2138,13 @@ function scrollToSource(link, n) {
   const msg = link.closest('.msg');
   if (!msg) return;
   const items = msg.querySelectorAll('.media-search-item');
-  const target = items[n - 1] || msg.querySelector('.media-card');
+  const target = items[n - 1];
   if (!target) { showToast('Fuente no visible en este mensaje'); return; }
-  target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  const sources = target.closest('details');
+  if (sources) sources.open = true;
+  target.focus({ preventScroll: true });
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  target.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'center' });
   target.classList.add('flash');
   setTimeout(() => target.classList.remove('flash'), 1600);
 }

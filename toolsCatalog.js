@@ -34,21 +34,6 @@ const BARO_TOOLS = [
   {
     type: 'function',
     function: {
-      name: 'lookup_wikipedia',
-      description: 'Consulta directa a Wikipedia para datos enciclopédicos rápidos (definiciones, biografías, hechos históricos).',
-      parameters: {
-        type: 'object',
-        properties: {
-          query: { type: 'string', description: 'Tema a consultar en Wikipedia' },
-        },
-        required: ['query'],
-        additionalProperties: false,
-      },
-    },
-  },
-  {
-    type: 'function',
-    function: {
       name: 'deep_research',
       description: 'Investigación profunda con varias fuentes reales y citas. Para análisis serios, comparaciones o entender un tema a fondo; no para un solo dato.',
       parameters: {
@@ -95,7 +80,7 @@ const BARO_TOOLS = [
     type: 'function',
     function: {
       name: 'edit_image',
-      description: 'Edita, anima o transforma una imagen con IA a partir de su URL y una instrucción en lenguaje natural.',
+      description: 'Edita o transforma una imagen con IA a partir de su URL y una instrucción en lenguaje natural.',
       parameters: {
         type: 'object',
         properties: {
@@ -103,22 +88,6 @@ const BARO_TOOLS = [
           instruction: { type: 'string', description: 'Qué hacer con la imagen' },
         },
         required: ['imageUrl', 'instruction'],
-        additionalProperties: false,
-      },
-    },
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'generate_video',
-      description: 'Genera un video con IA (Seedance). Máximo 600 segundos; avisa al usuario del límite de 10 videos por día si está cerca de alcanzarlo.',
-      parameters: {
-        type: 'object',
-        properties: {
-          prompt: { type: 'string', description: 'Descripción del video' },
-          durationSec: { type: 'number', description: 'Duración en segundos (por defecto 15, máximo 600)' },
-        },
-        required: ['prompt'],
         additionalProperties: false,
       },
     },
@@ -319,16 +288,10 @@ const BARO_TOOLS = [
 // produce extractToolCommands para la línea de texto equivalente).
 const TOOL_TO_COMMAND = {
   search_web: (a) => ({ tool: 'search', query: a.query }),
-  lookup_wikipedia: (a) => ({ tool: 'wikipedia', query: a.query }),
   deep_research: (a) => ({ tool: 'deep-research', topic: a.topic }),
   review_code: (a) => ({ tool: 'code-review', focus: a.focus || '' }),
   generate_image: (a) => ({ tool: 'image-gen', prompt: a.prompt }),
   edit_image: (a) => ({ tool: 'image', imageUrl: a.imageUrl, instruction: a.instruction }),
-  generate_video: (a) => ({
-    tool: 'video',
-    prompt: a.prompt,
-    durationSec: Math.min(600, Math.max(1, Math.trunc(Number(a.durationSec) || 15))),
-  }),
   create_document: (a) => ({ tool: 'doc-gen', kind: a.kind, title: a.title, brief: a.brief || '' }),
   create_script: (a) => ({ tool: 'script', name: a.name, brief: a.brief || '', code: a.code }),
   run_command: (a) => ({ tool: 'run', commandLine: a.commandLine }),
@@ -350,11 +313,9 @@ const TOOL_TO_COMMAND = {
 // valida; esto es la segunda barrera del lado servidor).
 const REQUIRED_ARGS = {
   search_web: ['query'],
-  lookup_wikipedia: ['query'],
   deep_research: ['topic'],
   generate_image: ['prompt'],
   edit_image: ['imageUrl', 'instruction'],
-  generate_video: ['prompt'],
   create_document: ['kind', 'title'],
   create_script: ['name', 'code'],
   run_command: ['commandLine'],

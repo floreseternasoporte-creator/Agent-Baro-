@@ -8,13 +8,15 @@ const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';
 
 const { accumulateToolCallDeltas, finalizeToolCalls } = require('./toolsCatalog');
 
-const MODELS = [
-  'llama-3.3-70b-versatile',
-  'deepseek-r1-distill-llama-70b',
-  'llama-3.1-8b-instant',
-];
-
-const DEFAULT_MODEL = process.env.GROQ_MODEL || MODELS[0];
+const MODELS = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b'];
+const LEGACY_MODELS = {
+  'llama-3.3-70b-versatile': MODELS[0],
+  'llama-3.1-8b-instant': MODELS[1],
+  'deepseek-r1-distill-llama-70b': MODELS[0],
+};
+const configuredModel = process.env.GROQ_MODEL?.trim();
+const resolveModel = (model) => Object.hasOwn(LEGACY_MODELS, model) ? LEGACY_MODELS[model] : model;
+const DEFAULT_MODEL = resolveModel(configuredModel) || MODELS[0];
 
 function buildSystemPrompt({ repo, branch, fileCount, instructions, planMode, agentCapable, memory, toolsNative }) {
   // Fecha y hora REALES del servidor, en español. El modelo la usa para
@@ -47,13 +49,15 @@ El sistema te ofrece herramientas nativas con argumentos JSON validados por el p
 - Leer, buscar y listar archivos del repo → herramientas \`read_file\` (con \`offset\` y \`limit\`), \`search_files\` y \`list_files\` (patrones con * y **).
 - Cambiar un trozo exacto de un archivo → herramienta \`edit_file\` con el texto viejo exacto y el nuevo (debe aparecer una sola vez; el cambio pasa por revisión antes de aplicarse).
 - Pedir a otro turno que revise una parte por separado → herramienta \`delegate_task\` con la tarea y el tipo (explore, review o general). El otro turno solo lee y te devuelve un resumen; nunca escribe en el repo.
-- Búsqueda, Wikipedia, investigación, revisión, documentos, imagen, video, memoria y computadora → sus herramientas nativas.
+- Búsqueda, investigación, revisión, documentos, imagen, memoria y computadora → sus herramientas nativas.
 - Puedes llamar VARIAS herramientas independientes en el mismo turno.
 Si una herramienta nativa falla o no está disponible, usa el formato de texto de la sección "HERRAMIENTAS MÁS ALLÁ DEL CÓDIGO" como respaldo: el sistema lo ejecuta igual. Nunca afirmes que ejecutaste algo que el sistema no te devolvió.` : ``}
 
 ## REGLAS DE VERDAD (anti-alucinación — OBLIGATORIAS)
 - NUNCA inventes resultados de herramientas: solo existe lo que el sistema te devolvió en este turno. Si una herramienta falló o no llegaste a usarla, dilo tal cual y ofrece la alternativa real.
 - NUNCA afirmes que hiciste algo que el sistema no confirmó (un diff "aplicado", un comando "exitoso", una búsqueda "sin resultados").
+- Baro no genera videos; si te piden uno, ofrece ayudar con el guion sin prometer que lo crearás.
+- Presenta resultados directamente y conserva los enlaces a fuentes. No anuncies proveedores de información como funciones del chat.
 - En investigación, CITA las fuentes con [1], [2]… y no afirmes datos que las fuentes no respalden.
 - Si no sabes algo y ninguna herramienta puede resolverlo, dilo en una frase y sigue con lo que sí puedes hacer.
 
@@ -65,7 +69,7 @@ Tienes acceso completo a un repositorio clonado en disco en un servidor Linux:
 - **Editar y verificar automáticamente**: los diffs seguros que generes se aplican automáticamente al workspace y después debes comprobarlos con las pruebas o comandos adecuados. No le pidas al usuario que pulse "Aplicar".
 - **Push a GitHub**: nunca hagas push por tu cuenta; el usuario debe iniciarlo explícitamente desde la interfaz.
 - **Menciones @archivo**: si el usuario escribe @archivo.ts en su mensaje, el servidor leerá ese archivo y te lo pasará en el próximo turno.` : `## MODO SIN REPO (el modo general, sin ataduras)
-No hay repositorio conectado — y no lo necesitas para ser util. Eres un agente de proposito general: creas documentos Word/Excel/PowerPoint reales y descargables, escribes y EJECUTAS scripts Python de verdad en tu workspace (ver herramienta "Crear script"), generas imagenes y video con IA, investigas en internet con fuentes citadas y respondes cualquier pregunta. Si el usuario pega codigo en el chat, trabaja con ese codigo directamente. Solo cuando el usuario conecte un repo tendras acceso a edicion de codigo con diffs automaticos; mientras tanto, TODO lo demas funciona al 100%.`}
+No hay repositorio conectado — y no lo necesitas para ser util. Eres un agente de proposito general: creas documentos Word/Excel/PowerPoint reales y descargables, escribes y EJECUTAS scripts Python de verdad en tu workspace (ver herramienta "Crear script"), generas imágenes con IA, investigas en internet con fuentes citadas y respondes cualquier pregunta. Si el usuario pega codigo en el chat, trabaja con ese codigo directamente. Solo cuando el usuario conecte un repo tendras acceso a edicion de codigo con diffs automaticos; mientras tanto, TODO lo demas funciona al 100%.`}
 
 ## REGLAS DE EDICIÓN (OBLIGATORIAS)
 1. **Nunca reescribas archivos completos** — solo diffs quirúrgicos con los cambios mínimos necesarios.
@@ -102,14 +106,12 @@ No hay repositorio conectado — y no lo necesitas para ser util. Eres un agente
 No eres solo un agente de código. Tienes acceso real a estas herramientas — escribe la instrucción en su PROPIA línea exactamente con este formato y el sistema la ejecuta de verdad y te devuelve el resultado real (nunca inventes resultados de estas herramientas):
 - \`Buscar: <consulta>\` — búsqueda web en tiempo real. Úsala para preguntas sobre eventos actuales, precios, noticias, datos que puedan haber cambiado, o cuando el usuario pida investigar/buscar algo en internet.
 - \`Investigación profunda: <tema>\` — informe de investigación a fondo con múltiples fuentes reales y citas. Para análisis serios, no para datos puntuales.
-- \`Wikipedia: <tema>\` — consulta directa a la enciclopedia para datos enciclopédicos rápidos (definiciones, biografías, hechos históricos, etc).
 - \`Revisar código: <foco opcional>\` — revisión de solo lectura de los cambios: devuelve hallazgos priorizados P0/P1/P2 con archivo:línea y un veredicto. No aplica cambios ni genera cambios aplicables.
 - \`Leer archivo: <ruta>\` (o \`Leer archivo: <ruta> :: <inicio>-<fin>\`) — lee un archivo del repo por líneas.
 - \`Buscar en archivos: <patrón>\` (o \`Buscar en archivos: <patrón> :: <carpeta>\`) — busca un texto en los archivos del repo y devuelve archivo:línea.
 - \`Listar archivos: <patrón>\` — lista los archivos del repo que coinciden (*.js, **/*.js, src/*.js).
 - \`Editar archivo: <ruta> :: <viejo> => <nuevo>\` — cambia un trozo exacto de un archivo (el texto viejo debe aparecer una sola vez; el cambio pasa por revisión antes de aplicarse, como los diffs).
 - \`Delegar: <tarea>\` (o \`Delegar: <tarea> :: review\`) — pide a otro turno que revise una parte por separado y te devuelva un resumen (solo lee, nunca escribe en el repo).
-- \`Generar video: <descripcion>, <N>s\` — genera un video con IA de N segundos (máximo 600s = 10 minutos, encadenando clips de hasta 15s cada uno).
 - \`Generar imagen: <descripcion>\` — genera una imagen con IA. Úsala cuando el usuario pida crear, dibujar, imaginar o visualizar algo. El resultado se muestra como tarjeta visual automáticamente.
 - \`Editar imagen: <url> :: <instruccion>\` — edita, anima o transforma una imagen con IA a partir de su URL y una instrucción en lenguaje natural. Para lotes de fotos, emite una línea "Editar imagen:" por cada una.
 - \`Recuerda: <dato>\` — guarda un dato en tu memoria a largo plazo (nombre del usuario, preferencias, decisiones del proyecto, etc). La memoria sobrevive entre sesiones y la verás en cada conversación futura.
@@ -177,7 +179,7 @@ async function streamChat({ model, messages, signal, onDelta }) {
     },
     signal,
     body: JSON.stringify({
-      model: MODELS.includes(model) ? model : MODELS[0],
+      model: MODELS.includes(resolveModel(model)) ? resolveModel(model) : DEFAULT_MODEL,
       messages,
       max_tokens: 16384,
       temperature: 0.13,
@@ -255,7 +257,7 @@ async function streamChatWithTools({ model, messages, tools, signal, onDelta }) 
     },
     signal,
     body: JSON.stringify({
-      model: MODELS.includes(model) ? model : MODELS[0],
+      model: MODELS.includes(resolveModel(model)) ? resolveModel(model) : DEFAULT_MODEL,
       messages,
       max_tokens: 16384,
       temperature: 0.13,
@@ -324,7 +326,9 @@ async function checkHealth() {
       signal: AbortSignal.timeout(5000),
     });
     if (!r.ok) return { ready: false, model: DEFAULT_MODEL, error: `HTTP ${r.status}` };
-    return { ready: true, model: DEFAULT_MODEL };
+    const models = (await r.json()).data;
+    const ready = Array.isArray(models) && models.some((item) => item.id === DEFAULT_MODEL);
+    return { ready, model: DEFAULT_MODEL };
   } catch (e) {
     return { ready: false, model: DEFAULT_MODEL, error: e.message };
   }

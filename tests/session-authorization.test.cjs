@@ -237,3 +237,54 @@ test('Ajustes permite gestionar la memoria de la cuenta sin sesión de chat', as
   assert.deepEqual(await (await call(USER_A_TOKEN, 'GET')).json(), { memory: [next] });
   assert.deepEqual(await (await call(USER_A_TOKEN, 'DELETE', { previous: next })).json(), { memory: [] });
 });
+
+test('el chat usa el respaldo autenticado si Groq falla y no exige un servicio local', async (t) => {
+  const keys = ['GROQ_API_KEY', 'POLLINATIONS_API_KEY', 'OLLAMA_HOST', 'OLLAMA_ENABLED'];
+  const saved = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+  t.after(() => { for (const key of keys) {
+    if (saved[key] === undefined) delete process.env[key];
+    else process.env[key] = saved[key];
+  } });
+  Object.assign(process.env, { GROQ_API_KEY: 'fixture-groq', POLLINATIONS_API_KEY: 'fixture-pollinations' });
+  delete process.env.OLLAMA_HOST;
+  delete process.env.OLLAMA_ENABLED;
+  const uid = 'chat-providers-' + crypto.randomUUID();
+  const base = await startTestServer(t, uid, 'unused');
+  const { sessionId } = await (await apiRequest(base, '/api/session', { token: USER_A_TOKEN, body: {} })).json();
+  t.after(() => deleteSession(sessionId));
+  for (const endpoint of ['/api/tools/video', '/api/tools/wikipedia']) {
+    const disabled = await apiRequest(base, endpoint, {
+      token: USER_A_TOKEN, body: { sessionId, prompt: 'prueba', query: 'prueba' },
+    });
+    assert.equal(disabled.status, 410);
+  }
+  const upstream = [];
+  const realFetch = globalThis.fetch;
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (String(url).startsWith(base)) return realFetch(url, options);
+    upstream.push([url, options]);
+    if (String(url).includes('api.groq.com')) return new Response('{"error":{}}', { status: 401 });
+    assert.equal(url, 'https://gen.pollinations.ai/v1/chat/completions');
+    return new Response('data: {"choices":[{"delta":{"content":"Hola desde el respaldo."},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
+  });
+  async function turn() {
+    const response = await apiRequest(base, '/api/chat', {
+      token: USER_A_TOKEN, body: { sessionId, message: 'Hola' },
+    });
+    assert.equal(response.status, 202);
+    const { jobId } = await response.json();
+    return (await apiRequest(base, `/api/jobs/${jobId}/events`, { token: USER_A_TOKEN })).text();
+  }
+  const answer = await turn();
+  assert.match(answer, /Hola desde el respaldo\./);
+  assert.match(answer, /"status":"done"/);
+  assert.equal(upstream.length, 2);
+  assert.equal(upstream[1][1].headers.Authorization, 'Bearer fixture-pollinations');
+  assert.doesNotMatch(JSON.parse(upstream[0][1].body).model, /llama-3\.3/);
+  for (const key of keys) delete process.env[key];
+  const error = await turn();
+  assert.match(error, /Baro no pudo responder en este momento/);
+  assert.match(error, /"status":"failed"/);
+  assert.doesNotMatch(error, /Último error|11434|servicio local/);
+  assert.equal(upstream.length, 2);
+});
