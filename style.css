@@ -2371,3 +2371,44 @@ body.side-open #sidebar{transform:translateX(0)}
   #screen-chat #chat-scroll{scroll-behavior:auto}
   #screen-chat .msg{animation:none}
 }
+
+/* Activity summary belongs to the reply, not the composer. */
+.turn-progress{
+  width:min(100%,420px);margin:3px 0 6px;border:1px solid var(--hairline);
+  border-radius:14px;background:var(--bg2);color:var(--text);font-size:13px;
+}
+.turn-progress summary{
+  min-height:44px;padding:7px 11px;display:flex;align-items:center;gap:9px;
+  cursor:pointer;list-style:none;border-radius:13px;
+}
+.turn-progress summary::-webkit-details-marker{display:none}
+.turn-progress summary:focus-visible{outline:2px solid var(--accent2);outline-offset:2px}
+.turn-progress-caption{flex:1;min-width:0;font-weight:670;line-height:1.35;overflow-wrap:anywhere}
+.turn-progress summary svg{width:14px;height:14px;flex:none;color:var(--text2)}
+.turn-progress[open] summary svg{transform:rotate(180deg)}
+.turn-progress-dot{width:8px;height:8px;flex:none;border-radius:50%;background:var(--border3)}
+.turn-progress[data-state="working"] .turn-progress-dot{background:var(--accent2);animation:turnHint 1.6s ease-in-out infinite}
+.turn-progress[data-state="done"] .turn-progress-dot{background:var(--green)}
+.turn-progress:is([data-state="attention"],[data-state="stopped"],[data-state="unconfirmed"]) .turn-progress-dot{background:var(--amber)}
+.turn-progress[data-state="failed"] .turn-progress-dot{background:var(--red)}
+@keyframes turnHint{50%{opacity:.55;transform:scale(.82)}}
+.turn-progress-body{padding:8px 11px 12px;border-top:1px solid var(--hairline)}
+.turn-progress-label{font-size:11px;color:var(--text2);font-weight:700;margin-bottom:4px}
+.turn-progress-steps{list-style:none;margin:0;padding:0}
+.turn-progress-steps li{display:flex;justify-content:space-between;align-items:baseline;gap:8px;padding:4px 0}
+.turn-progress-steps li>span{overflow-wrap:anywhere}
+.turn-progress-steps small{font-size:11px;color:var(--text2);white-space:nowrap}
+.turn-progress-steps small[data-kind="running"]{color:var(--accent2)}
+.turn-progress-checks,.turn-progress-changes{font-size:12px;color:var(--text2);margin-top:4px}
+.turn-progress [hidden]{display:none}
+@media(prefers-reduced-motion:reduce){.turn-progress[data-state="working"] .turn-progress-dot{animation:none}}
+#chat-details-toggle{display:none}
+#screen-chat:has(.turn-progress):has(#inspector.has-panel) #chat-details-toggle{
+  display:flex;min-height:38px;margin:0 auto 4px 0;padding:4px 8px;align-items:center;
+  border:none;border-radius:8px;background:transparent;color:var(--text2);font:inherit;font-size:12px;cursor:pointer;
+}
+#screen-chat:has(.turn-progress):not(.turn-details-open) #inspector{display:none}
+#screen-chat #chat-details-toggle:active{background:var(--bg3)}
+@media(min-width:900px){
+  #screen-chat:has(.turn-progress):has(#inspector.has-panel) #chat-details-toggle{margin-left:max(0px,calc((100% - 740px)/2))}
+}
